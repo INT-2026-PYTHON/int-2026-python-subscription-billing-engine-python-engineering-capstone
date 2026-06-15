@@ -7,6 +7,10 @@ from billing_engine.taxes.base import TaxCalculator, TaxContext, TaxBreakdown
 
 
 class NoTax(TaxCalculator):
+   
     def apply(self, taxable: Money, context: TaxContext) -> TaxBreakdown:
-        # TODO Day 1
-        raise NotImplementedError("Day 1: implement NoTax.apply")
+        zero_tax = Money.zero(taxable.currency)
+        return TaxBreakdown(
+            components=[],
+            total=zero_tax
+        )
