@@ -41,24 +41,27 @@ class ScriptedGateway(PaymentGateway):
     """
 
     def __init__(self, results: list[PaymentResult]) -> None:
-        # TODO Day 3
-        raise NotImplementedError("Day 3: implement ScriptedGateway.__init__")
+        
+       
 
     def charge(self, invoice: Invoice) -> PaymentResult:
-        # TODO Day 3
-        raise NotImplementedError("Day 3: implement ScriptedGateway.charge")
-
+        
+        
 
 # ----------------------------------------------------------------
 # Fake-random — for the CLI demo
 # ----------------------------------------------------------------
-class FakeRandomGateway(PaymentGateway):
-    """Succeeds at a configurable rate; seeded for reproducibility."""
+       class FakeRandomGateway(PaymentGateway):
+    """
+    Simulates payment success/failure.
+    """
 
-    def __init__(self, success_rate: float = 0.7, seed: Optional[int] = None) -> None:
-        # TODO Day 3
-        raise NotImplementedError("Day 3: implement FakeRandomGateway.__init__")
-
+    def __init__(
+        self,
+        success_rate: float = 0.7,
+        seed: Optional[int] = None,
+    ) -> None:
+        
     def charge(self, invoice: Invoice) -> PaymentResult:
-        # TODO Day 3
-        raise NotImplementedError("Day 3: implement FakeRandomGateway.charge")
+        
+       
