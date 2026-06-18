@@ -20,10 +20,10 @@ from billing_engine.discounts import Discount
 from billing_engine.money import Money
 from billing_engine.pricing import FlatRate
 from billing_engine.taxes import NoTax, TaxContext
-
+from typing import Generator
 
 @pytest.fixture
-def db() -> Database:
+def db() -> Generator[Database, None, None]:
     """A fresh, file-backed SQLite database with schema applied.
 
     File-backed (not :memory:) so the same DB can be opened across multiple
