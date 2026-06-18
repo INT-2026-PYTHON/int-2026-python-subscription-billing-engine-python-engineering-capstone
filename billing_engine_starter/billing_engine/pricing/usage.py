@@ -12,9 +12,16 @@ class UsageBased(PricingStrategy):
     """Charges `unit_price * quantity`."""
 
     def __init__(self, unit_price: Money) -> None:
-        # TODO Day 1
-        raise NotImplementedError("Day 1: implement UsageBased.__init__")
+        if not isinstance(unit_price, Money):
+            raise TypeError(" unit_price need to be a Money instance ")
+        
+        if unit_price.is_negative():
+            raise ValueError(" value of unit_price not allowed ")
+        
+        self.unit_price = unit_price
 
     def calculate(self, quantity: int) -> Money:
-        # TODO Day 1
-        raise NotImplementedError("Day 1: implement UsageBased.calculate")
+        if quantity < 0:
+            raise ValueError(" Negative value of quantity not allowed ")
+        
+        return self.unit_price * quantity
