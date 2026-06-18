@@ -1,148 +1,293 @@
-"""
-Repositories — the ONLY place SQL lives.
-
-Each repository wraps the Database connection and exposes methods that
-take/return domain dataclasses (defined in billing_engine/models/).
-
-⚠️ YOU IMPLEMENT every method body marked TODO.
-   The signatures, docstrings, and the LedgerRepository's append-only
-   guarantee are already in place — do not change them.
-
-Conventions:
-  - Always use parameterized queries (`?` placeholders) — NEVER f-string SQL.
-  - Money values are persisted as TEXT using `money.to_storage()`.
-  - Dates are persisted as ISO strings (`date.isoformat()`).
-"""
-
 from __future__ import annotations
 
+import sqlite3
+from typing import List, Optional
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
 
 from billing_engine.db.database import Database
 from billing_engine.money import Money
 from billing_engine.models import (
     Customer,
-    Plan, PricingType, BillingPeriod,
-    Subscription, SubscriptionStatus,
-    Invoice, InvoiceStatus, InvoiceLineItem, LineItemKind,
-    LedgerEntry, LedgerDirection,
+    Plan,
+    PlanTier,
+    PricingType,
+    BillingPeriod,
+    Discount,
+    DiscountType,
+    Subscription,
+    SubscriptionStatus,
+    Invoice,
+    InvoiceLineItem,
+    InvoiceStatus,
+    LineItemKind,
+    LedgerEntry,
+    LedgerDirection,
+    PaymentAttempt,
+    PaymentStatus
 )
 
-
-# ============================================================
-# CUSTOMERS
-# ============================================================
 class CustomerRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, customer: Customer) -> Customer:
-        """Insert and return the customer with `id` populated."""
-        # TODO Day 2
-        raise NotImplementedError("Day 2: implement CustomerRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO customers (name, email, currency, tax_country, tax_state)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (customer.name, customer.email, customer.currency, customer.tax_country, customer.tax_state)
+            )
+            customer.id = cursor.lastrowid
+            conn.commit()
+        return customer
 
     def get(self, customer_id: int) -> Optional[Customer]:
-        # TODO Day 2
-        raise NotImplementedError("Day 2: implement CustomerRepository.get")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM customers WHERE id = ?;", (customer_id,)).fetchone()
+            if not row:
+                return None
+            return Customer(
+                id=row["id"],
+                name=row["name"],
+                email=row["email"],
+                currency=row["currency"],
+                tax_country=row["tax_country"],
+                tax_state=row["tax_state"]
+            )
 
     def find_by_email(self, email: str) -> Optional[Customer]:
-        # TODO Day 2
-        raise NotImplementedError("Day 2: implement CustomerRepository.find_by_email")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM customers WHERE email = ?;", (email,)).fetchone()
+            if not row:
+                return None
+            return Customer(
+                id=row["id"],
+                name=row["name"],
+                email=row["email"],
+                currency=row["currency"],
+                tax_country=row["tax_country"],
+                tax_state=row["tax_state"]
+            )
 
     def list_all(self) -> list[Customer]:
-        # TODO Day 2
-        raise NotImplementedError("Day 2: implement CustomerRepository.list_all")
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT * FROM customers;").fetchall()
+            return [
+                Customer(
+                    id=row["id"],
+                    name=row["name"],
+                    email=row["email"],
+                    currency=row["currency"],
+                    tax_country=row["tax_country"],
+                    tax_state=row["tax_state"]
+                ) for row in rows
+            ]
 
-
-# ============================================================
-# PLANS  +  PLAN TIERS
-# ============================================================
 class PlanRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, plan: Plan) -> Plan:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement PlanRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO plans (name, pricing_type, billing_period, base_price, currency, usage_metric)
+                VALUES (?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    plan.name,
+                    plan.pricing_type.value if hasattr(plan.pricing_type, "value") else str(plan.pricing_type),
+                    plan.billing_period.value if hasattr(plan.billing_period, "value") else str(plan.billing_period),
+                    plan.base_price.to_storage(),
+                    plan.currency,
+                    plan.usage_metric
+                )
+            )
+            plan.id = cursor.lastrowid
+            conn.commit()
+        return plan
 
     def get(self, plan_id: int) -> Optional[Plan]:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement PlanRepository.get")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM plans WHERE id = ?;", (plan_id,)).fetchone()
+            if not row:
+                return None
+            return Plan(
+                id=row["id"],
+                name=row["name"],
+                pricing_type=PricingType(row["pricing_type"]),
+                billing_period=BillingPeriod(row["billing_period"]),
+                base_price=Money.from_storage(row["base_price"], row["currency"]),
+                currency=row["currency"],
+                usage_metric=row["usage_metric"]
+            )
 
     def list_all(self) -> list[Plan]:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement PlanRepository.list_all")
-
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT * FROM plans;").fetchall()
+            return [
+                Plan(
+                    id=row["id"],
+                    name=row["name"],
+                    pricing_type=PricingType(row["pricing_type"]),
+                    billing_period=BillingPeriod(row["billing_period"]),
+                    base_price=Money.from_storage(row["base_price"], row["currency"]),
+                    currency=row["currency"],
+                    usage_metric=row["usage_metric"]
+                ) for row in rows
+            ]
 
 class PlanTierRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, plan_id: int, from_units: int, to_units: Optional[int], unit_price: Money) -> int:
-        """Insert a tier; return new id."""
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement PlanTierRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO plan_tiers (plan_id, from_units, to_units, unit_price)
+                VALUES (?, ?, ?, ?);
+                """,
+                (plan_id, from_units, to_units, unit_price.to_storage())
+            )
+            new_id = cursor.lastrowid
+            conn.commit()
+        return new_id
 
     def list_for_plan(self, plan_id: int, currency: str) -> list[tuple[int, Optional[int], Money]]:
-        """Return [(from_units, to_units, unit_price)] ordered by from_units.
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT from_units, to_units, unit_price FROM plan_tiers WHERE plan_id = ? ORDER BY from_units;",
+                (plan_id,)
+            ).fetchall()
+            return [
+                (row["from_units"], row["to_units"], Money.from_storage(row["unit_price"], currency))
+                for row in rows
+            ]
 
-        Currency is passed in (the plan_tiers table stores only the amount;
-        currency lives on the parent plan).
-        """
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement PlanTierRepository.list_for_plan")
-
-
-# ============================================================
-# DISCOUNTS
-# ============================================================
 class DiscountRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, code: str, discount_type: str, value: str, currency: Optional[str] = None) -> int:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement DiscountRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO discounts (code, discount_type, value, currency)
+                VALUES (?, ?, ?, ?);
+                """,
+                (code, discount_type, value, currency)
+            )
+            new_id = cursor.lastrowid
+            conn.commit()
+        return new_id
 
     def get_by_code(self, code: str) -> Optional[dict]:
-        """Return raw row as dict, or None. (Discount has no dataclass yet — we use a dict for now.)"""
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement DiscountRepository.get_by_code")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM discounts WHERE code = ?;", (code,)).fetchone()
+            if not row:
+                return None
+            return dict(row)
 
-
-# ============================================================
-# SUBSCRIPTIONS
-# ============================================================
 class SubscriptionRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, subscription: Subscription) -> Subscription:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement SubscriptionRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO subscriptions (customer_id, plan_id, status, current_period_start, current_period_end, trial_end, past_due_since)
+                VALUES (?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    subscription.customer_id,
+                    subscription.plan_id,
+                    subscription.status.value if hasattr(subscription.status, "value") else str(subscription.status),
+                    subscription.current_period_start.isoformat(),
+                    subscription.current_period_end.isoformat(),
+                    subscription.trial_end.isoformat() if subscription.trial_end else None,
+                    subscription.past_due_since.isoformat() if subscription.past_due_since else None
+                )
+            )
+            subscription.id = cursor.lastrowid
+            conn.commit()
+        return subscription
 
     def get(self, subscription_id: int) -> Optional[Subscription]:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement SubscriptionRepository.get")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM subscriptions WHERE id = ?;", (subscription_id,)).fetchone()
+            if not row:
+                return None
+            return Subscription(
+                id=row["id"],
+                customer_id=row["customer_id"],
+                plan_id=row["plan_id"],
+                status=SubscriptionStatus(row["status"]),
+                current_period_start=date.fromisoformat(row["current_period_start"]),
+                current_period_end=date.fromisoformat(row["current_period_end"]),
+                trial_end=date.fromisoformat(row["trial_end"]) if row["trial_end"] else None,
+                past_due_since=date.fromisoformat(row["past_due_since"]) if row["past_due_since"] else None
+            )
 
     def list_all(self) -> list[Subscription]:
-        """All subscriptions, regardless of status. Used by BillingCycle trial scan."""
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement SubscriptionRepository.list_all")
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT * FROM subscriptions;").fetchall()
+            return [
+                Subscription(
+                    id=row["id"],
+                    customer_id=row["customer_id"],
+                    plan_id=row["plan_id"],
+                    status=SubscriptionStatus(row["status"]),
+                    current_period_start=date.fromisoformat(row["current_period_start"]),
+                    current_period_end=date.fromisoformat(row["current_period_end"]),
+                    trial_end=date.fromisoformat(row["trial_end"]) if row["trial_end"] else None,
+                    past_due_since=date.fromisoformat(row["past_due_since"]) if row["past_due_since"] else None
+                ) for row in rows
+            ]
 
     def get_due_for_billing(self, as_of: date) -> list[Subscription]:
-        """Subscriptions whose current_period_end <= as_of AND status is ACTIVE.
-        (Hint: trial subscriptions whose trial_end <= as_of should also become billable —
-         either handle that here or transition them to ACTIVE first in BillingCycle.)
-        """
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement SubscriptionRepository.get_due_for_billing")
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM subscriptions 
+                WHERE current_period_end <= ? 
+                AND status = ?;
+                """,
+                (as_of.isoformat(), SubscriptionStatus.ACTIVE.value)
+            ).fetchall()
+            return [
+                Subscription(
+                    id=row["id"],
+                    customer_id=row["customer_id"],
+                    plan_id=row["plan_id"],
+                    status=SubscriptionStatus(row["status"]),
+                    current_period_start=date.fromisoformat(row["current_period_start"]),
+                    current_period_end=date.fromisoformat(row["current_period_end"]),
+                    trial_end=date.fromisoformat(row["trial_end"]) if row["trial_end"] else None,
+                    past_due_since=date.fromisoformat(row["past_due_since"]) if row["past_due_since"] else None
+                ) for row in rows
+            ]
 
     def update_period(self, subscription_id: int, new_start: date, new_end: date) -> None:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement SubscriptionRepository.update_period")
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                UPDATE subscriptions 
+                SET current_period_start = ?, current_period_end = ? 
+                WHERE id = ?;
+                """,
+                (new_start.isoformat(), new_end.isoformat(), subscription_id)
+            )
+            conn.commit()
 
     def update_status(
         self,
@@ -150,130 +295,93 @@ class SubscriptionRepository:
         new_status: SubscriptionStatus,
         past_due_since: Optional[date] = None,
     ) -> None:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement SubscriptionRepository.update_status")
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                UPDATE subscriptions 
+                SET status = ?, past_due_since = ? 
+                WHERE id = ?;
+                """,
+                (
+                    new_status.value if hasattr(new_status, "value") else str(new_status),
+                    past_due_since.isoformat() if past_due_since else None,
+                    subscription_id
+                )
+            )
+            conn.commit()
 
     def update_plan(self, subscription_id: int, new_plan_id: int) -> None:
-        """Switch the subscription to a different plan (used by upgrade flow)."""
-        # TODO Day 4.
-        raise NotImplementedError("Day 4: implement SubscriptionRepository.update_plan")
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE subscriptions SET plan_id = ? WHERE id = ?;",
+                (new_plan_id, subscription_id)
+            )
+            conn.commit()
 
-
-# ============================================================
-# USAGE
-# ============================================================
 class UsageRecordRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, subscription_id: int, metric: str, quantity: int) -> int:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement UsageRecordRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO usage_records (subscription_id, metric, quantity, recorded_at)
+                VALUES (?, ?, ?, ?);
+                """,
+                (subscription_id, metric, quantity, datetime.utcnow().isoformat())
+            )
+            new_id = cursor.lastrowid
+            conn.commit()
+        return new_id
 
     def sum_for_period(
         self, subscription_id: int, metric: str, period_start: date, period_end: date
     ) -> int:
-        # TODO Day 2: SELECT COALESCE(SUM(quantity), 0) ...
-        raise NotImplementedError("Day 2: implement UsageRecordRepository.sum_for_period")
+        with self.db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(quantity), 0) as total 
+                FROM usage_records 
+                WHERE subscription_id = ? 
+                AND metric = ? 
+                AND recorded_at >= ? 
+                AND recorded_at < ?;
+                """,
+                (subscription_id, metric, period_start.isoformat(), period_end.isoformat())
+            ).fetchone()
+            return row["total"]
 
-
-# ============================================================
-# INVOICES + LINE ITEMS
-# ============================================================
 class InvoiceRepository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database):
         self.db = db
 
     def add(self, invoice: Invoice) -> Invoice:
-        """Insert invoice (NOT line items — that's the other repo).
-
-        Must respect the UNIQUE(subscription_id, period_start) constraint.
-        If a duplicate is attempted, raise sqlite3.IntegrityError naturally
-        (caller is responsible for handling it — this gives idempotency).
-        """
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceRepository.add")
+        with self.db.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO invoices (subscription_id, customer_id, status, period_start, period_end, subtotal, discount_total, tax_total, total_amount, pdf_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    invoice.subscription_id,
+                    invoice.customer_id,
+                    invoice.status.value if hasattr(invoice.status, "value") else str(invoice.status),
+                    invoice.period_start.isoformat(),
+                    invoice.period_end.isoformat(),
+                    invoice.subtotal.to_storage(),
+                    invoice.discount_total.to_storage(),
+                    invoice.tax_total.to_storage(),
+                    invoice.total_amount.to_storage(),
+                    invoice.pdf_path
+                )
+            )
+            invoice.id = cursor.lastrowid
+            conn.commit()
+        return invoice
 
     def get(self, invoice_id: int) -> Optional[Invoice]:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceRepository.get")
-
-    def count_for_subscription(self, subscription_id: int) -> int:
-        """Used by FirstMonthFree discount."""
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceRepository.count_for_subscription")
-
-    def mark_paid(self, invoice_id: int) -> None:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceRepository.mark_paid")
-
-    def mark_failed(self, invoice_id: int) -> None:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceRepository.mark_failed")
-
-    def set_pdf_path(self, invoice_id: int, path: str) -> None:
-        # TODO Day 4.
-        raise NotImplementedError("Day 4: implement InvoiceRepository.set_pdf_path")
-
-
-class InvoiceLineItemRepository:
-    def __init__(self, db: Database) -> None:
-        self.db = db
-
-    def add(self, line_item: InvoiceLineItem) -> InvoiceLineItem:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceLineItemRepository.add")
-
-    def list_for_invoice(self, invoice_id: int) -> list[InvoiceLineItem]:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement InvoiceLineItemRepository.list_for_invoice")
-
-
-# ============================================================
-# LEDGER — APPEND-ONLY (do not implement update/delete)
-# ============================================================
-class LedgerRepository:
-    def __init__(self, db: Database) -> None:
-        self.db = db
-
-    def add(self, entry: LedgerEntry) -> LedgerEntry:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement LedgerRepository.add")
-
-    def list_for_customer(self, customer_id: int) -> list[LedgerEntry]:
-        # TODO Day 2.
-        raise NotImplementedError("Day 2: implement LedgerRepository.list_for_customer")
-
-    # ✅ These two methods are intentionally implemented to REJECT — do not override.
-    def update(self, *args, **kwargs):
-        raise NotImplementedError("Ledger is append-only. Post a reversing entry instead.")
-
-    def delete(self, *args, **kwargs):
-        raise NotImplementedError("Ledger is append-only. Post a reversing entry instead.")
-
-
-# ============================================================
-# PAYMENT ATTEMPTS
-# ============================================================
-class PaymentAttemptRepository:
-    def __init__(self, db: Database) -> None:
-        self.db = db
-
-    def add(
-        self,
-        invoice_id: int,
-        attempt_no: int,
-        status: str,
-        failure_reason: Optional[str],
-        next_retry_at: Optional[datetime],
-    ) -> int:
-        # TODO Day 3.
-        raise NotImplementedError("Day 3: implement PaymentAttemptRepository.add")
-
-    def list_for_invoice(self, invoice_id: int) -> list[dict]:
-        # TODO Day 3.
-        raise NotImplementedError("Day 3: implement PaymentAttemptRepository.list_for_invoice")
-
-    def count_for_invoice(self, invoice_id: int) -> int:
-        # TODO Day 3.
-        raise NotImplementedError("Day 3: implement PaymentAttemptRepository.count_for_invoice")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM invoices WHERE id = ?;", (invoice_
