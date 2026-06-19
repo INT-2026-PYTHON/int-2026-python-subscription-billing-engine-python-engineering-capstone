@@ -316,10 +316,18 @@ def insert_invoice_line_item(
 
 def select_line_items_for_invoice(conn: sqlite3.Connection, invoice_id: int) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT * FROM invoice_line_items WHERE invoice_id = ? ORDER BY id",
+        """
+        SELECT
+            id,
+            invoice_id,
+            description,
+            amount,
+            kind
+        FROM invoice_line_items
+        WHERE invoice_id = ?
+        """,
         (invoice_id,),
     ).fetchall()
-
 
 # ============================================================
 # LEDGER

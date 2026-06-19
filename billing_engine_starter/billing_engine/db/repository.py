@@ -527,20 +527,23 @@ class InvoiceRepository:
              )
 
     def mark_paid(self, invoice_id: int) -> None:
-        # TODO Day 4.
-        # Hint: q.update_invoice_status(..., "PAID")
-        raise NotImplementedError("Day 4: implement InvoiceRepository.mark_paid")
+          with self.db.transaction() as conn:
+            q.update_invoice_status(
+                conn,
+                invoice_id,
+                InvoiceStatus.PAID.value
+            )
 
     def mark_failed(self, invoice_id: int) -> None:
-        # TODO Day 4.
-        # Hint: q.update_invoice_status(..., "FAILED")
-        raise NotImplementedError("Day 4: implement InvoiceRepository.mark_failed")
-
+        with self.db.transaction() as conn:
+            q.update_invoice_status(
+                conn,
+                invoice_id,
+                InvoiceStatus.FAILED.value
+            )
     def set_pdf_path(self, invoice_id: int, path: str) -> None:
-        # TODO Day 4.
-        # Hint: q.update_invoice_pdf_path(...)
-        raise NotImplementedError("Day 4: implement InvoiceRepository.set_pdf_path")
-
+        with self.db.transaction() as conn:
+          q.update_invoice_pdf_path(conn, invoice_id, path)
 
 class InvoiceLineItemRepository:
     """Persistence boundary for invoice detail rows.
@@ -572,19 +575,24 @@ class InvoiceLineItemRepository:
         )
 
     def list_for_invoice(self, invoice_id: int) -> list[InvoiceLineItem]:
-        with self.db.connect() as conn:
+         with self.db.connect() as conn:
             rows = q.select_line_items_for_invoice(conn, invoice_id)
 
-        return [
-            InvoiceLineItem(
-                id=row["id"],
-                invoice_id=row["invoice_id"],
-                description=row["description"],
-                amount=Money.from_storage(row["amount"], row["currency"]),
-                kind=LineItemKind(row["kind"]),
-            )
-            for row in rows
-        ]
+            currency = conn.execute(
+                "SELECT currency FROM invoices WHERE id = ?",
+                (invoice_id,),
+            ).fetchone()["currency"]
+
+            return [
+                InvoiceLineItem(
+                    id=row["id"],
+                    invoice_id=row["invoice_id"],
+                    description=row["description"],
+                    amount=Money(row["amount"], currency),
+                    kind=LineItemKind(row["kind"]),
+                )
+                for row in rows
+            ]
 # ============================================================
 # DAY 3/4 ONLY — keep stubs for later
 # ============================================================
