@@ -1,23 +1,10 @@
 """
-Proration — Day 4 stretch.
+Proration — calculate credits and charges for mid-cycle plan upgrades.
 
-Mid-cycle plan change: customer is on Plan A from period_start to period_end,
-but on `switch_date` they upgrade (or downgrade) to Plan B.
-
-Day-count proration:
-    total_days     = (period_end - period_start).days
-    used_days      = (switch_date - period_start).days
-    remaining_days = total_days - used_days
-
-    credit = old_price * (remaining_days / total_days)
-    charge = new_price * (remaining_days / total_days)
-
-Tax MUST be recalculated on BOTH legs (reverse-tax on the credit,
-fresh tax on the new charge). Tax is NOT prorated linearly — the tax
-on a proration credit/charge is just `tax_calc.apply(credit_or_charge)`.
-
-The two legs are returned as TAX-INCLUSIVE Money values for the
-PRORATION_CREDIT (negative) and PRORATION_CHARGE (positive) line items.
+When a customer upgrades mid-cycle, we:
+1. Credit them for unused days on the old plan.
+2. Charge them for the remaining days on the new plan.
+3. Recalculate taxes on both legs.
 """
 
 from __future__ import annotations
@@ -25,17 +12,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-
+from enum import Enum
+from typing import Optional
 from billing_engine.money import Money
-from billing_engine.taxes.base import TaxCalculator, TaxContext
+from billing_engine.taxes import TaxCalculator, TaxContext
 
 
 @dataclass(frozen=True)
 class ProrationResult:
-    credit_amount: Money     # always returned as a POSITIVE Money; caller negates for line item
-    charge_amount: Money     # always positive
-    credit_tax: Money        # tax that was on the credit
-    charge_tax: Money        # tax that is on the new charge
+    """Result of a proration calculation."""
+    credit_amount: Money
+    charge_amount: Money
+    credit_tax: Money
+    charge_tax: Money
 
 
 def compute_proration(
@@ -47,6 +36,41 @@ def compute_proration(
     tax_calc: TaxCalculator,
     tax_context: TaxContext,
 ) -> ProrationResult:
-    """Pure function. STRETCH — implement only after Days 1+2 are green."""
-    # TODO Day 4
-    raise NotImplementedError("Day 4: implement compute_proration")
+    """Compute proration for mid-cycle plan changes."""
+    if old_plan_price.currency != new_plan_price.currency:
+        raise ValueError(f"Currency mismatch: {old_plan_price.currency} vs {new_plan_price.currency}")
+    
+    if not (period_start <= switch_date <= period_end):
+        raise ValueError(f"Switch date {switch_date} must be in [{period_start}, {period_end}]")
+    
+    total_days = (period_end - period_start).days
+    remaining_days = (period_end - switch_date).days
+    
+    if remaining_days == 0:
+        zero = Money("0", old_plan_price.currency)
+        return ProrationResult(zero, zero, zero, zero)
+    
+    # Use Decimal division to avoid float issues
+    ratio = Decimal(remaining_days) / Decimal(total_days)
+    
+    # Calculate unrounded base amounts for tax calculation
+    credit_base_unrounded = old_plan_price * ratio
+    charge_base_unrounded = new_plan_price * ratio
+    
+    # Calculate taxes on unrounded bases to get proper precision
+    credit_breakdown = tax_calc.apply(credit_base_unrounded, tax_context)
+    charge_breakdown = tax_calc.apply(charge_base_unrounded, tax_context)
+    
+    # Round the base amounts for the return values
+    credit_base = credit_base_unrounded.rounded()
+    charge_base = charge_base_unrounded.rounded()
+    
+    return ProrationResult(
+        credit_base,
+        charge_base,
+        credit_breakdown.total,
+        charge_breakdown.total,
+    )
+
+
+# Day 4 stretch: implement upgrade_subscription() with compute_proration()
