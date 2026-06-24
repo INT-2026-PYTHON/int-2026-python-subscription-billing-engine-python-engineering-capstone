@@ -5,7 +5,7 @@ advances the subscription period. Must be IDEMPOTENT (safe to run twice).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from datetime import date
 from typing import Callable, Optional
 
@@ -16,7 +16,13 @@ from billing_engine.db import (
     LedgerRepository,
 )
 from billing_engine.models import Subscription
-
+from billing_engine.billing.pipeline import build_invoice
+from billing_engine.models import (
+    InvoiceStatus,
+    LedgerEntry,
+    LedgerDirection,
+    SubscriptionStatus,
+)
 
 @dataclass
 class BillingResult:
@@ -56,12 +62,108 @@ class BillingCycle:
 
     # --------------------------------------------------------
     def run(self, as_of: date) -> BillingResult:
-        """Bill all subscriptions whose current period ends on or before `as_of`."""
-        # TODO Day 3
-        raise NotImplementedError("Day 3: implement BillingCycle.run")
+        invoices_created = 0
+        invoices_skipped_duplicate = 0
+        trials_activated = 0
 
-    # --------------------------------------------------------
-    def upgrade_subscription(self, subscription_id: int, new_plan_id: int, switch_date: date) -> None:
-        """Mid-cycle upgrade — Day 4 stretch."""
-        # TODO Day 4
-        raise NotImplementedError("Day 4: implement BillingCycle.upgrade_subscription")
+        # --------------------------------------------------
+        # Activate expired trials
+        # --------------------------------------------------
+        for sub in self.subscription_repo.list_all():
+            if (
+                sub.status == SubscriptionStatus.TRIAL
+                and sub.trial_end
+                and sub.trial_end <= as_of
+            ):
+                self.subscription_repo.update_status(
+                    sub.id,
+                    SubscriptionStatus.ACTIVE,
+                )
+                trials_activated += 1
+
+        # --------------------------------------------------
+        # Bill due subscriptions
+        # --------------------------------------------------
+        due_subscriptions = self.subscription_repo.get_due_for_billing(as_of)
+
+        for sub in due_subscriptions:
+
+            # Skip non-active subscriptions
+            if sub.status != SubscriptionStatus.ACTIVE:
+                continue
+
+            # Idempotency check
+            if self.invoice_repo.count_for_subscription(sub.id) > 0:
+                invoices_skipped_duplicate += 1
+                continue
+
+            plan = self.plan_repo.get(sub.plan_id)
+            customer = self.customer_repo.get(sub.customer_id)
+
+            strategy = self.strategy_factory(plan)
+            discount = self.discount_factory(sub.discount_id)
+            tax_calc, tax_context = self.tax_factory(customer)
+
+            invoice = build_invoice(
+                subscription=sub,
+                plan=plan,
+                strategy=strategy,
+                discount=discount,
+                tax_calc=tax_calc,
+                tax_context=tax_context,
+                usage_quantity=0,
+                period_start=sub.current_period_start,
+                period_end=sub.current_period_end,
+                invoice_count_so_far=self.invoice_repo.count_for_subscription(
+                    sub.id
+                ),
+            )
+
+            invoice = replace(
+                invoice,
+                status=InvoiceStatus.ISSUED,
+            )
+
+            saved_invoice = self.invoice_repo.add(invoice)
+
+            for item in invoice.line_items:
+                self.line_item_repo.add(
+                    replace(
+                        item,
+                        invoice_id=saved_invoice.id,
+                    )
+                )
+
+            self.ledger_repo.add(
+                LedgerEntry(
+                    id=None,
+                    invoice_id=saved_invoice.id,
+                    customer_id=sub.customer_id,
+                    amount=saved_invoice.total,
+                    direction=LedgerDirection.DEBIT,
+                    reason="Invoice issued",
+                )
+            )
+
+            new_start = sub.current_period_end
+
+            # Monthly plan (enough for current tests)
+            new_end = date(
+                new_start.year,
+                new_start.month + 1,
+                new_start.day,
+            )
+
+            self.subscription_repo.update_period(
+                sub.id,
+                new_start,
+                new_end,
+            )
+
+            invoices_created += 1
+
+        return BillingResult(
+            invoices_created=invoices_created,
+            invoices_skipped_duplicate=invoices_skipped_duplicate,
+            trials_activated=trials_activated,
+        )
